@@ -737,8 +737,8 @@ static void handle_crypto_roundtrip(cJSON *root)
         dut_emit_json("{\"msg\":\"crypto_result\",\"op\":\"roundtrip\",\"ok\":false,\"err\":\"bad_hex\"}");
         return;
     }
-    if (trackle_crypto_encrypt(plain, len, cipher) != ESP_OK ||
-        trackle_crypto_decrypt(cipher, len, back) != ESP_OK)
+    if (trackle_crypto_encrypt(plain, len, cipher, NULL) != ESP_OK ||
+        trackle_crypto_decrypt(cipher, len, back, NULL) != ESP_OK)
     {
         dut_emit_json("{\"msg\":\"crypto_result\",\"op\":\"roundtrip\",\"ok\":false,\"err\":\"crypt\"}");
         return;

@@ -75,11 +75,7 @@ esp_err_t trackle_crypto_init(void)
     if (err == ESP_OK)
     {
         g_key_loaded = true;
-        ESP_LOGI(TAG, "AES key loaded from eFuse: %02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x",
-                 g_aes_key[0], g_aes_key[1], g_aes_key[2], g_aes_key[3],
-                 g_aes_key[4], g_aes_key[5], g_aes_key[6], g_aes_key[7],
-                 g_aes_key[8], g_aes_key[9], g_aes_key[10], g_aes_key[11],
-                 g_aes_key[12], g_aes_key[13], g_aes_key[14], g_aes_key[15]);
+        ESP_LOGI(TAG, "AES key loaded from eFuse");
         return ESP_OK;
     }
 
@@ -118,7 +114,7 @@ static psa_status_t import_aes_ctr_key(psa_key_id_t *key_id)
     return status;
 }
 
-static psa_status_t run_aes_ctr(psa_key_id_t key_id, const uint8_t *input, size_t length, uint8_t *output)
+static psa_status_t run_aes_ctr(psa_key_id_t key_id, const uint8_t *iv, const uint8_t *input, size_t length, uint8_t *output)
 {
     psa_cipher_operation_t operation = PSA_CIPHER_OPERATION_INIT;
     size_t output_len = 0;
@@ -132,7 +128,7 @@ static psa_status_t run_aes_ctr(psa_key_id_t key_id, const uint8_t *input, size_
         goto done;
     }
 
-    status = psa_cipher_set_iv(&operation, TRACKLE_IV, sizeof(TRACKLE_IV));
+    status = psa_cipher_set_iv(&operation, iv, TRACKLE_CRYPTO_IV_SIZE);
     if (status != PSA_SUCCESS)
     {
         ESP_LOGE(TAG, "psa_cipher_set_iv failed: %d", (int)status);
@@ -157,7 +153,7 @@ done:
     return status;
 }
 
-static esp_err_t aes_ctr_crypt(const uint8_t *input, size_t length, uint8_t *output)
+static esp_err_t aes_ctr_crypt(const uint8_t *iv, const uint8_t *input, size_t length, uint8_t *output)
 {
     psa_key_id_t key_id = 0;
     psa_status_t status = psa_crypto_init();
@@ -174,21 +170,39 @@ static esp_err_t aes_ctr_crypt(const uint8_t *input, size_t length, uint8_t *out
         return ESP_FAIL;
     }
 
-    status = run_aes_ctr(key_id, input, length, output);
+    /* mbedtls_cipher_update rejects input == output when length is not a
+     * multiple of the AES block. The private key is 122 bytes, so copy first. */
+    uint8_t tmp[256];
+    const uint8_t *src = input;
+    if (input == output)
+    {
+        if (length > sizeof(tmp))
+        {
+            psa_destroy_key(key_id);
+            ESP_LOGE(TAG, "In-place buffer too large: %zu", length);
+            return ESP_ERR_INVALID_SIZE;
+        }
+        memcpy(tmp, input, length);
+        src = tmp;
+    }
+
+    status = run_aes_ctr(key_id, iv, src, length, output);
+    if (src == tmp)
+        memset(tmp, 0, length);
     psa_destroy_key(key_id);
     return (status == PSA_SUCCESS) ? ESP_OK : ESP_FAIL;
 }
 
-esp_err_t trackle_crypto_encrypt(const uint8_t *input, size_t length, uint8_t *output)
+esp_err_t trackle_crypto_encrypt(const uint8_t *input, size_t length, uint8_t *output, const uint8_t *iv)
 {
     if (!g_key_loaded)
         return ESP_ERR_INVALID_STATE;
 
-    return aes_ctr_crypt(input, length, output);
+    return aes_ctr_crypt(iv ? iv : TRACKLE_IV, input, length, output);
 }
 
-esp_err_t trackle_crypto_decrypt(const uint8_t *input, size_t length, uint8_t *output)
+esp_err_t trackle_crypto_decrypt(const uint8_t *input, size_t length, uint8_t *output, const uint8_t *iv)
 {
     // AES-CTR decryption is identical to encryption
-    return trackle_crypto_encrypt(input, length, output);
+    return trackle_crypto_encrypt(input, length, output, iv);
 }
