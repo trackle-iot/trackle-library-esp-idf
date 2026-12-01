@@ -11,6 +11,11 @@
 #ifndef TRACKLE_UTILS_BT_PROVISION_H
 #define TRACKLE_UTILS_BT_PROVISION_H
 
+/* TRACKLE_DISABLE_BT skips NimBLE checks and BLE includes.
+ * platformio.ini: board_build.cmake_extra_args = -DTRACKLE_DISABLE_BT=1
+ */
+#ifndef TRACKLE_DISABLE_BT
+
 #include "sdkconfig.h"
 
 #ifndef CONFIG_BT_NIMBLE_ENABLED
@@ -150,5 +155,7 @@ void trackle_utils_bt_provision_init(void);
  * If no name is provided to bluetooth device, a default one will be generated from its MAC address.
  */
 void trackle_utils_bt_provision_loop(void);
+
+#endif /* TRACKLE_DISABLE_BT */
 
 #endif /* TRACKLE_UTILS_BT_PROVISION_H */

@@ -10,7 +10,7 @@ if(NOT EXISTS "${CMAKE_CURRENT_LIST_DIR}/.trackle_developer")
      )
 endif()
 
-idf_component_register(SRCS
+set(TRACKLE_SRCS
      "${COMPONENT_DIR}/trackle_esp32.c"
      "${COMPONENT_DIR}/trackle_esp32_cpp.cpp"
      "${COMPONENT_DIR}/trackle-library/src/chunked_transfer.cpp"
@@ -46,17 +46,33 @@ idf_component_register(SRCS
      "${COMPONENT_DIR}/trackle-library/lib/tinydtls/session.c"
      "${COMPONENT_DIR}/trackle-library/lib/micro-ecc/uECC.c"
      "${COMPONENT_DIR}/src/trackle_utils.c"
-     "${COMPONENT_DIR}/src/trackle_utils_bt_functions.c"
-     "${COMPONENT_DIR}/src/trackle_utils_bt_provision.c"
      "${COMPONENT_DIR}/src/trackle_utils_claimcode.c"
      "${COMPONENT_DIR}/src/trackle_utils_ota.c"
      "${COMPONENT_DIR}/src/trackle_utils_storage.c"
      "${COMPONENT_DIR}/src/trackle_utils_wifi.c"
      "${COMPONENT_DIR}/src/trackle_utils_crypto.c"
      "${COMPONENT_DIR}/src/trackle_utils_provisioning.c"
+)
 
+# board_build.cmake_extra_args = -DTRACKLE_DISABLE_BT=1
+# Drops BLE provisioning sources so targets without NimBLE do not hit the #error
+# in trackle_utils_bt_provision.h.
+if(NOT TRACKLE_DISABLE_BT)
+     list(APPEND TRACKLE_SRCS
+          "${COMPONENT_DIR}/src/trackle_utils_bt_functions.c"
+          "${COMPONENT_DIR}/src/trackle_utils_bt_provision.c"
+     )
+endif()
+
+idf_component_register(SRCS ${TRACKLE_SRCS}
      INCLUDE_DIRS "." "./trackle-library/include" "./trackle-library/lib/tinydtls" "./trackle-library/lib/tinydtls/aes" "./trackle-library/lib/tinydtls/sha2" "./trackle-library/lib/micro-ecc"
      REQUIRES efuse mbedtls nvs_flash esp_system app_update esp_http_client esp_https_ota network_provisioning esp_wifi esp_driver_uart)
+
+if(TRACKLE_DISABLE_BT)
+     message(STATUS "trackle-library-esp-idf: Bluetooth disabled (TRACKLE_DISABLE_BT)")
+     idf_build_set_property(COMPILE_DEFINITIONS "TRACKLE_DISABLE_BT" APPEND)
+     target_compile_definitions(${COMPONENT_TARGET} PUBLIC TRACKLE_DISABLE_BT)
+endif()
 
 if(IDF_VERSION_MAJOR LESS 6)
      message(FATAL_ERROR "trackle-library-esp-idf requires ESP-IDF >= 6.0.0 (found ${IDF_VERSION_MAJOR}.${IDF_VERSION_MINOR}.${IDF_VERSION_PATCH})")
