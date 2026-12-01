@@ -53,6 +53,7 @@ typedef struct
     const char *key;
     udc_data_type_t type;
     bool required;
+    bool encrypt; // UDC_TYPE_HEX only: written with writeKeyToFactory (at most PRIVATE_KEY_LENGTH bytes)
 } udc_data_request_t;
 
 typedef struct

@@ -10,13 +10,12 @@
  */
 
 #include "trackle_utils_provisioning.h"
+#include "trackle_utils_storage.h"
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_task_wdt.h"
-#include "nvs_flash.h"
-#include "nvs.h"
 #include <string.h>
 #include <ctype.h>
 #include <stdlib.h>
@@ -422,7 +421,7 @@ static void udc_collection_task(void *pvParameters)
         char log_message[128]; // Buffer per il messaggio di log
         snprintf(log_message, sizeof(log_message), "Collecting %zu/%zu: %s\r\n", i + 1, params->count, params->requests[i].key);
         udc_send(log_message);
-        
+
         if (udc_collect_single(&params->requests[i], &params->results[i]) != UDC_SUCCESS)
         {
             udc_send("Collection failed\r\n");
@@ -483,12 +482,12 @@ udc_collected_data_t *udc_get(const char *key, const udc_data_request_t *request
  * @return ESP_OK on success, error code on failure
  */
 esp_err_t udc_collect_async(const udc_data_request_t *requests,
-                                          size_t count,
-                                          udc_collected_data_t *results,
-                                          volatile bool *done_flag,
-                                          volatile udc_result_t *result_code,
-                                          uint32_t stack_size,
-                                          UBaseType_t priority)
+                            size_t count,
+                            udc_collected_data_t *results,
+                            volatile bool *done_flag,
+                            volatile udc_result_t *result_code,
+                            uint32_t stack_size,
+                            UBaseType_t priority)
 {
     if (!requests || !results || !done_flag || !result_code || count == 0)
     {
@@ -537,9 +536,9 @@ esp_err_t udc_collect_async(const udc_data_request_t *requests,
  * @return ESP_OK on success, error code on failure
  */
 esp_err_t udc_start_auto(const udc_data_request_t *requests,
-                                       udc_collected_data_t *results,
-                                       volatile bool *done_flag,
-                                       volatile udc_result_t *result_code)
+                         udc_collected_data_t *results,
+                         volatile bool *done_flag,
+                         volatile udc_result_t *result_code)
 {
     size_t count = udc_count_requests(requests);
     if (count == 0)
@@ -552,58 +551,33 @@ esp_err_t udc_start_auto(const udc_data_request_t *requests,
     return udc_collect_async(requests, count, results, done_flag, result_code, 8192, 5);
 }
 
-static esp_err_t udc_write_one(nvs_handle_t h, udc_data_type_t type,
-                               const char *key, const udc_collected_data_t *data,
+static esp_err_t udc_write_one(const udc_data_request_t *request, const udc_collected_data_t *data,
                                size_t *write_count)
 {
+    const char *key = request->key;
     esp_err_t err = ESP_OK;
 
-    switch (type)
+    switch (request->type)
     {
     case UDC_TYPE_STRING:
-        if (strlen(data->string_value) > 0)
-        {
-            err = nvs_set_str(h, key, data->string_value);
-            if (err == ESP_OK)
-            {
-                ESP_LOGI(UDC_TAG, "Written string '%s': %s", key, data->string_value);
-                (*write_count)++;
-            }
-            else
-            {
-                ESP_LOGE(UDC_TAG, "Failed to write string '%s': %s", key, esp_err_to_name(err));
-            }
-        }
+        if (strlen(data->string_value) == 0)
+            return ESP_OK;
+        err = writeFactoryStr(key, data->string_value);
+        ESP_LOGI(UDC_TAG, "Write string '%s'", key);
         break;
 
     case UDC_TYPE_HEX:
-        if (data->hex_length > 0)
-        {
-            err = nvs_set_blob(h, key, data->hex_buffer, data->hex_length);
-            if (err == ESP_OK)
-            {
-                ESP_LOGI(UDC_TAG, "Written hex blob '%s': %zu bytes", key, data->hex_length);
-                ESP_LOG_BUFFER_HEX(UDC_TAG, data->hex_buffer, data->hex_length);
-                (*write_count)++;
-            }
-            else
-            {
-                ESP_LOGE(UDC_TAG, "Failed to write hex blob '%s': %s", key, esp_err_to_name(err));
-            }
-        }
+        if (data->hex_length == 0)
+            return ESP_OK;
+        err = request->encrypt ? writeKeyToFactory(key, data->hex_buffer, data->hex_length)
+                               : writeFactoryBlob(key, data->hex_buffer, data->hex_length);
+        ESP_LOGI(UDC_TAG, "Write hex blob '%s': %zu bytes%s", key, data->hex_length,
+                 request->encrypt ? " (encrypted)" : "");
         break;
 
     case UDC_TYPE_INT:
-        err = nvs_set_i32(h, key, data->int_value);
-        if (err == ESP_OK)
-        {
-            ESP_LOGI(UDC_TAG, "Written int '%s': %d", key, data->int_value);
-            (*write_count)++;
-        }
-        else
-        {
-            ESP_LOGE(UDC_TAG, "Failed to write int '%s': %s", key, esp_err_to_name(err));
-        }
+        err = writeFactoryI32(key, data->int_value);
+        ESP_LOGI(UDC_TAG, "Write int '%s': %d", key, data->int_value);
         break;
 
     case UDC_TYPE_FLOAT:
@@ -611,71 +585,50 @@ static esp_err_t udc_write_one(nvs_handle_t h, udc_data_type_t type,
         // Store float as string to avoid precision issues
         char float_str[32];
         snprintf(float_str, sizeof(float_str), "%.6f", data->float_value);
-        err = nvs_set_str(h, key, float_str);
-        if (err == ESP_OK)
-        {
-            ESP_LOGI(UDC_TAG, "Written float '%s': %s", key, float_str);
-            (*write_count)++;
-        }
-        else
-        {
-            ESP_LOGE(UDC_TAG, "Failed to write float '%s': %s", key, esp_err_to_name(err));
-        }
+        err = writeFactoryStr(key, float_str);
+        ESP_LOGI(UDC_TAG, "Write float '%s': %s", key, float_str);
         break;
     }
 
     case UDC_TYPE_BOOL:
-        err = nvs_set_u8(h, key, data->bool_value ? 1 : 0);
-        if (err == ESP_OK)
-        {
-            ESP_LOGI(UDC_TAG, "Written bool '%s': %s", key, data->bool_value ? "true" : "false");
-            (*write_count)++;
-        }
-        else
-        {
-            ESP_LOGE(UDC_TAG, "Failed to write bool '%s': %s", key, esp_err_to_name(err));
-        }
+        err = writeFactoryU8(key, data->bool_value ? 1 : 0);
+        ESP_LOGI(UDC_TAG, "Write bool '%s': %s", key, data->bool_value ? "true" : "false");
         break;
 
     default:
         ESP_LOGW(UDC_TAG, "Unknown data type for key '%s', skipping", key);
-        break;
+        return ESP_OK;
     }
+
+    if (err == ESP_OK)
+        (*write_count)++;
+    else
+        ESP_LOGE(UDC_TAG, "Failed to write '%s': %s", key, esp_err_to_name(err));
 
     return err;
 }
 
 /**
- * @brief Write collected data to factory_data partition
+ * @brief Write collected data to the factory partition
  * @param requests Array of data requests (null-terminated)
  * @param results Array of collected data
  * @return ESP_OK on success, error code on failure
  */
 esp_err_t udc_write_to_factory(const udc_data_request_t *requests, const udc_collected_data_t *results)
 {
-#define FACTORY_PARTITION "factory_data"
-#define FACTORY_NAMESPACE "device"
-
     if (!requests || !results)
     {
         ESP_LOGE(UDC_TAG, "Invalid parameters for factory write");
         return ESP_ERR_INVALID_ARG;
     }
 
-    nvs_handle_t factory_handle;
-    esp_err_t err = nvs_open_from_partition(FACTORY_PARTITION, FACTORY_NAMESPACE, NVS_READWRITE, &factory_handle);
-    if (err != ESP_OK)
-    {
-        ESP_LOGE(UDC_TAG, "Failed to open factory partition: %s", esp_err_to_name(err));
-        return err;
-    }
+    ESP_LOGI(UDC_TAG, "Writing collected data to factory partition");
 
-    ESP_LOGI(UDC_TAG, "Writing collected data to factory_data partition");
-
+    esp_err_t err = ESP_OK;
     size_t write_count = 0;
     for (size_t i = 0; requests[i].prompt != NULL; i++)
     {
-        err = udc_write_one(factory_handle, requests[i].type, requests[i].key, &results[i], &write_count);
+        err = udc_write_one(&requests[i], &results[i], &write_count);
         if (err != ESP_OK)
         {
             ESP_LOGE(UDC_TAG, "Stopping writes due to error");
@@ -684,19 +637,7 @@ esp_err_t udc_write_to_factory(const udc_data_request_t *requests, const udc_col
     }
 
     if (err == ESP_OK)
-    {
-        err = nvs_commit(factory_handle);
-        if (err == ESP_OK)
-        {
-            ESP_LOGI(UDC_TAG, "Successfully wrote %zu values to factory_data partition", write_count);
-        }
-        else
-        {
-            ESP_LOGE(UDC_TAG, "Failed to commit factory data: %s", esp_err_to_name(err));
-        }
-    }
-
-    nvs_close(factory_handle);
+        ESP_LOGI(UDC_TAG, "Successfully wrote %zu values to factory partition", write_count);
 
     return err;
 }
