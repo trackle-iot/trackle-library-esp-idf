@@ -239,8 +239,7 @@ static void resolve_bssid_from_scan(wifi_sta_config_t *wifi_sta_cfg)
     }
     if (!found)
     {
-        ESP_LOGW(BT_TAG, "SSID '%s' not found in scan results, connecting by SSID only",
-                 (const char *)wifi_sta_cfg->ssid);
+        ESP_LOGW(BT_TAG, "Configured SSID not found in scan results, connecting by SSID only");
     }
 
     xEventGroupSetBits(wifiProvisioningEvents, PROV_EVT_CRED);
@@ -248,10 +247,7 @@ static void resolve_bssid_from_scan(wifi_sta_config_t *wifi_sta_cfg)
 
 static void handle_wifi_cred_recv(wifi_sta_config_t *wifi_sta_cfg)
 {
-    ESP_LOGI(BT_TAG, "Received Wi-Fi credentials"
-                     "\n\tSSID     : %s\n\tPassword : %s",
-             (const char *)wifi_sta_cfg->ssid,
-             (const char *)wifi_sta_cfg->password);
+    ESP_LOGI(BT_TAG, "Received Wi-Fi credentials");
 
     /* If BSSID use is enabled and was not set by the provisioning layer,
      * look it up in the local scan results (sorted by RSSI) and inject

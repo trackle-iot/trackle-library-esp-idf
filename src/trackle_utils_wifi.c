@@ -145,8 +145,7 @@ esp_err_t wifi_is_provisioned(void)
 
     if (strlen((const char *)wifi_cfg.sta.ssid))
     {
-        ESP_LOGI(WIFI_TAG, "Wi-Fi SSID     : %s", (const char *)wifi_cfg.sta.ssid);
-        ESP_LOGI(WIFI_TAG, "Wi-Fi Password : %s", (const char *)wifi_cfg.sta.password);
+        ESP_LOGI(WIFI_TAG, "Wi-Fi credentials present");
         return ESP_OK;
     }
 
@@ -233,7 +232,7 @@ esp_err_t wifi_set_credentials(const char *ssid, const char *password)
         return err;
     }
 
-    ESP_LOGI(WIFI_TAG, "WiFi configuration updated: SSID=%s", ssid);
+    ESP_LOGI(WIFI_TAG, "WiFi configuration updated");
     return ESP_OK;
 }
 

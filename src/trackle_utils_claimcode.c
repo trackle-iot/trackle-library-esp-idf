@@ -56,8 +56,7 @@ void Trackle_loadClaimCode()
     if (err == ESP_OK)
     {
         claimCode[claimCodeLen] = '\0';
-        ESP_LOGE(TAG, "Claim code read successfully:");
-        ESP_LOG_BUFFER_CHAR_LEVEL(TAG, claimCode, claimCodeLen, ESP_LOG_ERROR);
+        ESP_LOGI(TAG, "Claim code read");
         trackleSetClaimCode(trackle_s, claimCode);
     }
     else
