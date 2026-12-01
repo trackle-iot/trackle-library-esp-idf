@@ -52,9 +52,55 @@ int initStorage(bool has_config_partition);
 /**
  * @brief Load Trackle device ID and private key from NVS.
  * The credentials are then stored in the \ref device_id and \ref private_key global variables.
+ *
+ * The private key is read with \ref readKeyFromFactory.
  * @return ESP_OK on success, other value on error.
  */
 esp_err_t readDeviceInfoFromStorage(void);
+
+/**
+ * @brief Encrypt a key with a new random IV and write it, together with the IV, to the factory partition.
+ *
+ * @param key NVS key to write.
+ * @param data Key in clear.
+ * @param len Length of the key, at most \ref PRIVATE_KEY_LENGTH bytes.
+ * @return ESP_OK on success, other value on error.
+ */
+esp_err_t writeKeyToFactory(const char *key, const uint8_t *data, size_t len);
+
+/**
+ * @brief Read and decrypt a key from the factory partition.
+ *
+ * Besides the format written by \ref writeKeyToFactory, keys written by older firmware are supported
+ * (at most \ref PRIVATE_KEY_LENGTH bytes): plain, or encrypted with the fixed IV if the "encrypted" flag is set.
+ *
+ * @param key NVS key to read.
+ * @param out Buffer for the key in clear; bytes after the stored key are left untouched.
+ * @param out_size Size of the buffer, at least \ref PRIVATE_KEY_LENGTH bytes.
+ * @return ESP_OK on success, other value on error.
+ */
+esp_err_t readKeyFromFactory(const char *key, uint8_t *out, size_t out_size);
+
+/**
+ * @brief Read a blob from the factory partition.
+ *
+ * @param key NVS key to read.
+ * @param out Buffer for the blob.
+ * @param len In: size of the buffer. Out: length of the blob read.
+ * @return ESP_OK on success, other value on error.
+ */
+esp_err_t readFactoryBlob(const char *key, void *out, size_t *len);
+
+/**
+ * @brief Write a value to the factory partition.
+ *
+ * @param key NVS key to write.
+ * @return ESP_OK on success, other value on error.
+ */
+esp_err_t writeFactoryStr(const char *key, const char *value);
+esp_err_t writeFactoryBlob(const char *key, const void *data, size_t len);
+esp_err_t writeFactoryI32(const char *key, int32_t value);
+esp_err_t writeFactoryU8(const char *key, uint8_t value);
 
 /**
  * @brief Read firmware application-specific configuration structure from NVS.
@@ -97,30 +143,29 @@ esp_err_t writeWifiConfigToStorage(const char *ssid, const char *password);
 esp_err_t readWifiConfigFromStorage(char *ssid, size_t ssid_len, char *password, size_t password_len);
 
 /**
- * @brief Read WiFi SSID and password saved in NVS by WiFiManager
+ * @brief Read WiFi SSID and password saved by the ESP32 WiFi stack and store them in the new format.
  *
- * This function reads the WiFi credentials from the standard NVS namespace
- * used by ESP32 WiFi stack (nvs.net80211).
+ * Reads the credentials from the NVS namespace used by the WiFi driver (nvs.net80211,
+ * keys sta.ssid and sta.pswd). On success they are written with \ref writeWifiConfigToStorage,
+ * encrypted with a new random IV.
  *
  * @param ssid Buffer to store the SSID (must be at least 33 bytes)
  * @param ssid_len Size of the SSID buffer
  * @param password Buffer to store the password (must be at least 65 bytes)
  * @param password_len Size of the password buffer
- * @return esp_err_t ESP_OK on success, error code otherwise
+ * @return ESP_OK on success, other value on error.
  *         - ESP_ERR_INVALID_ARG: Invalid parameters
  *         - ESP_ERR_NVS_NOT_FOUND: SSID or password not found in NVS
- *         - Other ESP error codes from NVS operations
  */
 esp_err_t readLegacyWifiCredentials(char *ssid, size_t ssid_len, char *password, size_t password_len);
 
 /**
- * @brief Clear WiFi credentials saved in NVS
+ * @brief Remove the WiFi credentials saved by the ESP32 WiFi stack.
  *
- * This function removes both SSID and password from the NVS storage.
- * Useful for resetting WiFi configuration or preparing for new setup.
+ * Erases sta.ssid and sta.pswd from the nvs.net80211 namespace. Credentials already
+ * stored by \ref readLegacyWifiCredentials are left in place.
  *
- * @return esp_err_t ESP_OK on success, error code otherwise
- *         - ESP_ERR_NVS_*: Various NVS error codes
+ * @return ESP_OK on success, other value on error.
  */
 esp_err_t clearLegacyWifiCredentials(void);
 
