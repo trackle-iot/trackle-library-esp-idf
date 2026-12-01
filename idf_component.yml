@@ -1,4 +1,4 @@
-version: "5.2.0"
+version: "6.1.0"
 description: Trackle cloud connectivity framework for ESP32 (ESP-IDF)
 url: https://github.com/trackle-iot/trackle-library-esp-idf
 repository: https://github.com/trackle-iot/trackle-library-esp-idf.git
