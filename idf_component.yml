@@ -11,4 +11,7 @@ dependencies:
     version: "^1.1.0"
 sbom:
   supplier: 'Organization: IOTREADY S.r.l.'
-  originator: 'Organization: IOTREADY S.r.l.'
+  license: "MPL-2.0"
+  copyright: "Copyright (c) 2022 IOTREADY S.r.l."
+  repository: https://github.com/trackle-iot/trackle-library-esp-idf.git
+  purl: pkg:github/trackle-iot/trackle-library-esp-idf@v{}
