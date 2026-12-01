@@ -66,9 +66,9 @@ static volatile bool s_udc_done;
 static volatile udc_result_t s_udc_result;
 static udc_collected_data_t s_udc_results[4];
 static const udc_data_request_t s_udc_requests[] = {
-    {"Enter dut_str: ", "dut_str", UDC_TYPE_STRING, true},
-    {"Enter dut_int: ", "dut_int", UDC_TYPE_INT, true},
-    {NULL, NULL, UDC_TYPE_STRING, false},
+    {"Enter dut_str: ", "dut_str", UDC_TYPE_STRING, true, false},
+    {"Enter dut_int: ", "dut_int", UDC_TYPE_INT, true, false},
+    {NULL, NULL, UDC_TYPE_STRING, false, false},
 };
 
 static bool publish_under_lock(const char *event, const char *data, int ttl,
