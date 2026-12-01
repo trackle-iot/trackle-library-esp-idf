@@ -27,6 +27,11 @@
 // Global OTA timeout (includes download and HTTP operations)
 #define OTA_TIMEOUT (30 * 60 * 1000) // 30 minutes
 
+// Publish progress when the download advances by this percentage,
+// or after this many seconds if it is slower. One message either way.
+#define OTA_PROGRESS_PERCENT 10
+#define OTA_PROGRESS_SECONDS 15
+
 // Enums
 /**
  * @brief Synthetic list of available OTA error for esp_https_ota
@@ -91,5 +96,45 @@ bool set_https_ota_certificate(const char *cert_pem);
  */
 typedef void (*trackle_ota_dut_event_cb_t)(const char *msg);
 void trackle_ota_set_dut_event_callback(trackle_ota_dut_event_cb_t cb);
+
+/**
+ * @brief Start a local OTA, where the firmware is pushed in chunks by a local client (ex. Bluetooth).
+ *
+ * The image is checked with the same CRC32 and signature rules of the cloud OTA, except that the
+ * signature check is never skipped. The signature must be set before with \ref trackleSetOtaSignature.
+ * Not thread safe: callers must serialize begin/write/finish/abort.
+ *
+ * @param image_size total size in bytes of the firmware image
+ * @param crc32 crc32 of the firmware, 0 to skip the check
+ * @return an \ref Ota_Error
+ */
+int trackle_ota_sink_begin(size_t image_size, uint32_t crc32);
+
+/**
+ * @brief Write the next chunk of the image started with \ref trackle_ota_sink_begin.
+ *
+ * On error the local OTA is aborted.
+ *
+ * @return an \ref Ota_Error
+ */
+int trackle_ota_sink_write(const uint8_t *data, size_t len);
+
+/**
+ * @brief Verify the received image and set it as boot partition. The caller must restart the device.
+ *
+ * On error the local OTA is aborted.
+ *
+ * @return an \ref Ota_Error
+ */
+int trackle_ota_sink_finish(void);
+
+/**
+ * @brief Abort the local OTA in progress, if any.
+ */
+void trackle_ota_sink_abort(void);
+
+bool trackle_ota_sink_active(void);
+size_t trackle_ota_sink_written(void);
+size_t trackle_ota_sink_image_size(void);
 
 #endif /* TRACKLE_UTILS_OTA_H */

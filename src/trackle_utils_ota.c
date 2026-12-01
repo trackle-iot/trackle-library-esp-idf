@@ -174,11 +174,15 @@ static void sendOtaMessage(uint8_t message_type, int value)
 {
     if (xSemaphoreTake(xTrackleSemaphore, (TickType_t)100) == pdTRUE)
     {
-        if (message_type == OTA_MSG_DONE) // done
+        if (message_type == OTA_MSG_DONE)
         {
             trackleSetOtaUpdateDone(trackle_s, value);
         }
-        else // error
+        else if (message_type == OTA_MSG_UPDATE)
+        {
+            trackleSetOtaUpdateProgress(trackle_s, value);
+        }
+        else
         {
             ESP_LOGI(OTA_TAG, "sendMessage called with wrong message_type %d", message_type);
         }
@@ -276,10 +280,33 @@ static esp_err_t ota_perform_until_done(esp_https_ota_handle_t https_ota_handle)
 {
     uint32_t ota_perform_start = getMillis();
     esp_err_t err;
+    int last_percent = 0;
+    uint32_t last_progress_ms = ota_perform_start;
 
     while (1)
     {
         err = esp_https_ota_perform(https_ota_handle);
+
+        int image_size = esp_https_ota_get_image_size(https_ota_handle);
+        int image_read = esp_https_ota_get_image_len_read(https_ota_handle);
+        if (image_size > 0 && image_read >= 0)
+        {
+            int percent = (int)(((int64_t)image_read * 100) / image_size);
+            if (percent > 100)
+                percent = 100;
+
+            uint32_t now = getMillis();
+            bool by_percent = percent >= last_percent + OTA_PROGRESS_PERCENT;
+            bool by_time = (now - last_progress_ms) >= (uint32_t)OTA_PROGRESS_SECONDS * 1000;
+            if (percent > last_percent && (by_percent || by_time || percent == 100))
+            {
+                sendOtaMessage(OTA_MSG_UPDATE, percent);
+                ESP_LOGI(OTA_TAG, "OTA %d%%", percent);
+                last_percent = percent;
+                last_progress_ms = now;
+            }
+        }
+
         if (err != ESP_ERR_HTTPS_OTA_IN_PROGRESS)
             break;
 
@@ -292,54 +319,65 @@ static esp_err_t ota_perform_until_done(esp_https_ota_handle_t https_ota_handle)
     return err;
 }
 
-// Returns true if CRC/signature checks passed (caller may finish OTA).
-static bool verify_ota_integrity(void)
+// Checks CRC and firmware signature, shared by every OTA source. Returns an Ota_Error.
+static int verify_image(uint32_t expected_crc, uint32_t actual_crc,
+                        psa_hash_operation_t *sha256_ctx, bool *sha256_initialized,
+                        uint8_t hash[32], bool skip_signature)
 {
-    ESP_LOGI(OTA_TAG, "current_ota_data.actual_crc32_ota %" PRIu32, current_ota_data.actual_crc32_ota);
-    ESP_LOGI(OTA_TAG, "current_ota_data.firmware_crc32_ota %" PRIu32, current_ota_data.firmware_crc32_ota);
+    ESP_LOGI(OTA_TAG, "actual_crc32_ota %" PRIu32, actual_crc);
+    ESP_LOGI(OTA_TAG, "firmware_crc32_ota %" PRIu32, expected_crc);
 
-    if (!(current_ota_data.firmware_crc32_ota == 0 || current_ota_data.firmware_crc32_ota == current_ota_data.actual_crc32_ota))
+    if (!(expected_crc == 0 || expected_crc == actual_crc))
     {
         ota_dut_emit("crc32_mismatch");
-        sendOtaMessage(OTA_MSG_DONE, OTA_ERR_VALIDATE_FAILED);
-        return false;
+        return OTA_ERR_VALIDATE_FAILED;
     }
 
-    if (current_ota_data.firmware_crc32_ota == 0)
+    if (expected_crc == 0)
         ota_dut_emit("crc32_not_checked");
     else
         ota_dut_emit("crc32_correct");
 
-    if (trackleUpdatesForced(trackle_s))
+    if (skip_signature)
     {
         ESP_LOGE(OTA_TAG, "OTA forced, signature verification skipped...");
         ota_dut_emit("signature_skipped");
-        return true;
+        return OTA_ERR_OK;
     }
 
     size_t hash_len = 0;
-    if (psa_hash_finish(&current_ota_data.sha256_ctx, current_ota_data.calculated_hash,
-                        sizeof(current_ota_data.calculated_hash), &hash_len) != PSA_SUCCESS)
+    if (psa_hash_finish(sha256_ctx, hash, 32, &hash_len) != PSA_SUCCESS)
     {
         ESP_LOGE(OTA_TAG, "psa_hash_finish failed");
         ota_dut_emit("signature_failed");
-        sendOtaMessage(OTA_MSG_DONE, OTA_ERR_SIGNATURE_FAILED);
-        trackleDisableUpdates_with_timeout();
-        return false;
+        return OTA_ERR_SIGNATURE_FAILED;
     }
 
-    current_ota_data.sha256_initialized = false;
+    *sha256_initialized = false;
 
-    if (trackleVerifyOtaSignature(trackle_s, current_ota_data.calculated_hash, sizeof(current_ota_data.calculated_hash)) == 1)
+    if (trackleVerifyOtaSignature(trackle_s, hash, 32) == 1)
     {
         ota_dut_emit("signature_verified");
-        return true;
+        return OTA_ERR_OK;
     }
 
     ESP_LOGE(OTA_TAG, "OTA signature verification failed...");
     ota_dut_emit("signature_failed");
-    sendOtaMessage(OTA_MSG_DONE, OTA_ERR_SIGNATURE_FAILED);
-    trackleDisableUpdates_with_timeout();
+    return OTA_ERR_SIGNATURE_FAILED;
+}
+
+// Returns true if CRC/signature checks passed (caller may finish OTA).
+static bool verify_ota_integrity(void)
+{
+    const int err = verify_image(current_ota_data.firmware_crc32_ota, current_ota_data.actual_crc32_ota,
+                                 &current_ota_data.sha256_ctx, &current_ota_data.sha256_initialized,
+                                 current_ota_data.calculated_hash, trackleUpdatesForced(trackle_s));
+    if (err == OTA_ERR_OK)
+        return true;
+
+    sendOtaMessage(OTA_MSG_DONE, err);
+    if (err == OTA_ERR_SIGNATURE_FAILED)
+        trackleDisableUpdates_with_timeout();
     return false;
 }
 
@@ -443,4 +481,177 @@ bool set_https_ota_certificate(const char *cert_pem)
     g_https_root_cert = cert_pem;
     g_cert_set = true;
     return true;
+}
+
+// Local OTA sink: firmware pushed in chunks by a local client (ex. Bluetooth)
+typedef struct
+{
+    bool active;
+    const esp_partition_t *partition;
+    esp_ota_handle_t handle;
+    size_t image_size;
+    size_t written;
+    uint32_t expected_crc;
+    uint32_t actual_crc;
+    bool sha256_initialized;
+    psa_hash_operation_t sha256_ctx;
+    uint8_t hash[32];
+} ota_sink_data;
+
+static ota_sink_data sink;
+
+static void ota_sink_release(bool keep_updating_flag)
+{
+    if (sink.sha256_initialized)
+        psa_hash_abort(&sink.sha256_ctx);
+    memset(&sink, 0, sizeof(sink));
+    if (!keep_updating_flag)
+        xEventGroupClearBits(s_wifi_event_group, OTA_UPDATING);
+}
+
+int trackle_ota_sink_begin(size_t image_size, uint32_t crc32)
+{
+    if (sink.active)
+        trackle_ota_sink_abort();
+
+    if (xEventGroupGetBits(s_wifi_event_group) & OTA_UPDATING)
+        return OTA_ERR_ALREADY_RUNNING;
+
+    const esp_partition_t *partition = esp_ota_get_next_update_partition(NULL);
+    if (partition == NULL)
+        return OTA_ERR_PARTITION;
+
+    if (image_size == 0 || image_size > partition->size)
+    {
+        ESP_LOGE(OTA_TAG, "sink: invalid image size %u (partition size %" PRIu32 ")", (unsigned)image_size, partition->size);
+        return OTA_ERR_PARTITION;
+    }
+
+    xEventGroupSetBits(s_wifi_event_group, OTA_UPDATING);
+
+    memset(&sink, 0, sizeof(sink));
+    sink.sha256_ctx = psa_hash_operation_init();
+    if (psa_hash_setup(&sink.sha256_ctx, PSA_ALG_SHA_256) != PSA_SUCCESS)
+    {
+        ESP_LOGE(OTA_TAG, "sink: psa_hash_setup failed");
+        ota_sink_release(false);
+        return OTA_ERR_GENERIC;
+    }
+    sink.sha256_initialized = true;
+
+    // Sequential writes erase one sector at a time: a full partition erase would block the caller for seconds.
+    esp_err_t err = esp_ota_begin(partition, OTA_WITH_SEQUENTIAL_WRITES, &sink.handle);
+    if (err != ESP_OK)
+    {
+        ESP_LOGE(OTA_TAG, "sink: esp_ota_begin failed: %s", esp_err_to_name(err));
+        ota_sink_release(false);
+        return err == ESP_ERR_NO_MEM ? OTA_ERR_MEMORY : OTA_ERR_PARTITION;
+    }
+
+    sink.partition = partition;
+    sink.image_size = image_size;
+    sink.expected_crc = crc32;
+    sink.active = true;
+    ESP_LOGI(OTA_TAG, "sink: started, size %u, crc %" PRIu32 ", partition %s", (unsigned)image_size, crc32, partition->label);
+    return OTA_ERR_OK;
+}
+
+int trackle_ota_sink_write(const uint8_t *data, size_t len)
+{
+    if (!sink.active)
+        return OTA_ERR_GENERIC;
+
+    if (sink.written + len > sink.image_size)
+    {
+        ESP_LOGE(OTA_TAG, "sink: data exceeds declared image size");
+        trackle_ota_sink_abort();
+        return OTA_ERR_VALIDATE_FAILED;
+    }
+
+    esp_err_t err = esp_ota_write(sink.handle, data, len);
+    if (err != ESP_OK)
+    {
+        ESP_LOGE(OTA_TAG, "sink: esp_ota_write failed: %s", esp_err_to_name(err));
+        trackle_ota_sink_abort();
+        return err == ESP_ERR_OTA_VALIDATE_FAILED ? OTA_ERR_VALIDATE_FAILED : OTA_ERR_GENERIC;
+    }
+
+    sink.actual_crc = esp_crc32_le(sink.actual_crc, data, len);
+    if (psa_hash_update(&sink.sha256_ctx, data, len) != PSA_SUCCESS)
+    {
+        ESP_LOGE(OTA_TAG, "sink: psa_hash_update failed");
+        trackle_ota_sink_abort();
+        return OTA_ERR_GENERIC;
+    }
+
+    sink.written += len;
+    return OTA_ERR_OK;
+}
+
+int trackle_ota_sink_finish(void)
+{
+    if (!sink.active)
+        return OTA_ERR_GENERIC;
+
+    if (sink.written != sink.image_size)
+    {
+        ESP_LOGE(OTA_TAG, "sink: incomplete image %u/%u", (unsigned)sink.written, (unsigned)sink.image_size);
+        trackle_ota_sink_abort();
+        return OTA_ERR_INCOMPLETE;
+    }
+
+    int res = verify_image(sink.expected_crc, sink.actual_crc, &sink.sha256_ctx, &sink.sha256_initialized, sink.hash, false);
+    if (res != OTA_ERR_OK)
+    {
+        trackle_ota_sink_abort();
+        return res;
+    }
+
+    // esp_ota_end invalidates the handle whatever the result
+    esp_err_t err = esp_ota_end(sink.handle);
+    sink.handle = 0;
+    if (err != ESP_OK)
+    {
+        ESP_LOGE(OTA_TAG, "sink: esp_ota_end failed: %s", esp_err_to_name(err));
+        ota_sink_release(false);
+        return err == ESP_ERR_OTA_VALIDATE_FAILED ? OTA_ERR_VALIDATE_FAILED : OTA_ERR_COMPLETING;
+    }
+
+    err = esp_ota_set_boot_partition(sink.partition);
+    if (err != ESP_OK)
+    {
+        ESP_LOGE(OTA_TAG, "sink: esp_ota_set_boot_partition failed: %s", esp_err_to_name(err));
+        ota_sink_release(false);
+        return OTA_ERR_PARTITION;
+    }
+
+    ESP_LOGI(OTA_TAG, "sink: image verified and boot partition set, restart needed");
+    // OTA_UPDATING stays set until restart, so no other update can start meanwhile.
+    ota_sink_release(true);
+    return OTA_ERR_OK;
+}
+
+void trackle_ota_sink_abort(void)
+{
+    if (!sink.active)
+        return;
+    ESP_LOGW(OTA_TAG, "sink: aborted at %u/%u", (unsigned)sink.written, (unsigned)sink.image_size);
+    if (sink.handle != 0)
+        esp_ota_abort(sink.handle);
+    ota_sink_release(false);
+}
+
+bool trackle_ota_sink_active(void)
+{
+    return sink.active;
+}
+
+size_t trackle_ota_sink_written(void)
+{
+    return sink.written;
+}
+
+size_t trackle_ota_sink_image_size(void)
+{
+    return sink.image_size;
 }
